@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scholarship Performance Presenter — Pro</title>
+  <!-- UI + libs -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <style>
+    :root { --slide-w: 1920; --slide-h: 1080; }
+    * { box-sizing: border-box; }
+    body { font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Inter, "Helvetica Neue", Arial, "Noto Sans", "Liberation Sans", sans-serif; }
+
+    /* Theme: Formal Brown-Beige */
+    .theme-formal { background: #f5f1eb; color: #3e2f1c; }
+    .card-formal { background: #fffaf3; border: 1px solid #d3c5b0; box-shadow: 0 4px 20px rgba(62,47,28,0.08); }
+
+    header.slide-header, footer.slide-footer { display:flex; align-items:center; justify-content:center; gap:12px; color:#6f5b43; padding:12px 0; }
+    header.slide-header { border-bottom:1px solid #d3c5b0; font-weight:600; font-size:28px; }
+    footer.slide-footer { border-top:1px solid #d3c5b0; font-style:italic; font-size:22px; color:#7b6750; }
+    header .logo { height:64px; border-radius:8px; }
+
+    .controls { background:#fffaf3; border:1px solid #d3c5b0; border-radius:12px; padding:10px; }
+    .photo-frame { width:260px; height:260px; border-radius:12px; object-fit:cover; border:2px solid #b79b6c; box-shadow:0 4px 10px rgba(0,0,0,0.08); }
+
+    .ppt-title { font-size:64px; color:#3e2f1c; font-weight:800; letter-spacing:-0.02em; }
+    .ppt-body { font-size:32px; color:#3e2f1c; }
+    .ppt-caption { font-size:28px; color:#6f5b43; }
+
+    .main-box { background:#fffaf3; border:1px solid #d3c5b0; border-radius:16px; padding:28px; }
+    .sub-box { background:#f7f2ea; border:1px solid #d3c5b0; border-radius:12px; padding:20px; }
+
+    .grade-blue { background:#cbd5e1; color:#1e293b; }
+    .grade-yellow { background:#fde68a; color:#78350f; }
+    .grade-red { background:#fecaca; color:#7f1d1d; }
+    .highlight { color:#b45309; font-weight:700; }
+
+    /* Slide viewport */
+    #viewport { width:100vw; height: calc(100vh - 132px); display:flex; align-items:center; justify-content:center; overflow:auto; background:transparent; }
+    #slideWrapper { position:relative; width: calc(var(--slide-w) * 1px); height: calc(var(--slide-h) * 1px); transform-origin: top left; }
+    #slideCanvas { position:absolute; inset:0; display:flex; flex-direction:column; }
+
+    .slide-counter { position: fixed; bottom: 12px; right: 12px; background:#e9e0d3; border:1px solid #d3c5b0; color:#3e2f1c; padding:6px 10px; border-radius:8px; font-weight:600; }
+
+    /* Modal */
+    .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
+    .modal-card { background:#fffaf3; border:1px solid #d3c5b0; border-radius:12px; padding:24px; width: min(900px, 92vw); box-shadow: 0 10px 30px rgba(62,47,28,0.2); }
+    .field { display:flex; gap:12px; align-items:center; }
+    .field label { width:190px; font-weight:700; color:#5c4630; }
+    .field input, .field select { flex:1; border:1px solid #d3c5b0; background:#fff; border-radius:8px; padding:10px 12px; font-size:16px; }
+
+    .grid-two { display:grid; grid-template-columns: 2fr 1fr; gap: 24px; }
+    @media (max-width:1100px){ .grid-two { grid-template-columns:1fr; } }
+
+    /* Print: single slide per page */
+    @media print {
+      body { background:#fff; }
+      #viewport { overflow: visible !important; height: auto !important; }
+      #slideWrapper { transform: scale(1) !important; width: 297mm; height: 167mm; } /* 16:9 on A4 landscape-ish */
+      .controls, .slide-counter { display:none !important; }
+    }
+  </style>
+
+  <!-- Error overlay -->
+  <script>
+    (function(){
+      const showErr = (msg, src, line, col, err) => {
+        const ov = document.createElement('div');
+        ov.style.position='fixed'; ov.style.inset='0'; ov.style.background='rgba(0,0,0,0.6)'; ov.style.color='#fff';
+        ov.style.zIndex='9999'; ov.style.padding='24px'; ov.style.fontFamily='ui-monospace, SFMono-Regular, Menlo, monospace';
+        ov.innerHTML = \`<div style="max-width:900px;margin:0 auto;background:#111827;border:1px solid #374151;border-radius:12px;padding:16px;">
+          <div style="font-weight:700;margin-bottom:8px;">An error occurred</div>
+          <div style="white-space:pre-wrap;font-size:14px;">\${msg || ''}\\n\${src || ''}:\${line || ''}:\${col || ''}\\n\${err && err.stack ? err.stack : ''}</div>
+          <button id="err-close" style="margin-top:12px;background:#374151;color:#fff;border:none;border-radius:8px;padding:8px 12px;cursor:pointer;">Dismiss</button>
+        </div>\`;
+        document.body.appendChild(ov);
+        ov.querySelector('#err-close').onclick = ()=> ov.remove();
+      };
+      window.addEventListener('error', e => { try{ showErr(e.message, e.filename, e.lineno, e.colno, e.error); }catch(_){} });
+      window.addEventListener('unhandledrejection', e => { try{ showErr(String(e.reason)); }catch(_){} });
+    })();
+  </script>
+</head>
+<body class="theme-formal min-h-screen flex flex-col">
+
+  <!-- Controls -->
+  <div class="w-full max-w-7xl mx-auto px-4 pt-4">
+    <section class="controls mb-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="px-3 py-2 bg-[#d9c7ad] hover:bg-[#ceb998] text-[#3e2f1c] rounded cursor-pointer text-sm font-medium">
+          Upload Excel (.xlsx)
+          <input id="excel-input" type="file" accept=".xlsx,.xls" class="hidden" />
+        </label>
+        <label class="px-3 py-2 bg-[#d9c7ad] hover:bg-[#ceb998] text-[#3e2f1c] rounded cursor-pointer text-sm font-medium">
+          Upload Photos (match ID filename)
+          <input id="photos-input" type="file" accept="image/*" multiple class="hidden" />
+        </label>
+        <label class="px-3 py-2 bg-[#d9c7ad] hover:bg-[#ceb998] text-[#3e2f1c] rounded cursor-pointer text-sm font-medium">
+          Upload Logo (PNG/JPG)
+          <input id="logo-input" type="file" accept="image/*" class="hidden" />
+        </label>
+
+        <button id="open-meta" class="px-3 py-2 border border-[#d3c5b0] rounded">Set Terms & SY</button>
+        <button id="dl-template" class="px-3 py-2 border border-[#d3c5b0] rounded">Download Template</button>
+
+        <div class="flex items-center gap-2 mx-2">
+          <input id="search" placeholder="Search name or ID…" class="px-3 py-2 border border-[#d3c5b0] rounded w-56 bg-white" />
+          <button id="shuffle" class="px-3 py-2 border border-[#d3c5b0] rounded" title="Randomize order">Shuffle</button>
+          <button id="auto-advance" class="px-3 py-2 border border-[#d3c5b0] rounded" title="Auto-advance every 10s (A)">Auto: Off</button>
+        </div>
+
+        <div class="flex items-center gap-2 ml-auto">
+          <button id="export-png" class="px-3 py-2 border border-[#d3c5b0] rounded" title="Export current slide PNG (E)">Export PNG</button>
+          <button id="toggle-view" class="px-3 py-2 border border-[#d3c5b0] rounded" title="Toggle Fit/Scroll (V)">View: Fit</button>
+          <button id="fs" class="px-3 py-2 border border-[#d3c5b0] rounded" title="Fullscreen (F)">Fullscreen</button>
+          <button id="help" class="px-3 py-2 border border-[#d3c5b0] rounded" title="Keyboard help (H)">Help</button>
+          <button id="prev-btn" class="px-3 py-2 border border-[#d3c5b0] rounded">Prev</button>
+          <span id="counter" class="px-2 text-sm"></span>
+          <button id="next-btn" class="px-3 py-2 border border-[#d3c5b0] rounded">Next</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Slide viewport -->
+  <div id="viewport">
+    <div id="slideWrapper">
+      <div id="slideCanvas"></div>
+    </div>
+  </div>
+
+  <div id="counterFloating" class="slide-counter" style="display:none"></div>
+  <div id="meta-modal-root"></div>
+  <div id="help-modal-root"></div>
+
+  <script>
+    // ---------------- State ----------------
+    const state = {
+      students: [], deck: [], // deck: array of slide items [{type:'cover'|'summary'|'student', idx?:number}]
+      currentIndex: 0, photoMap: new Map(),
+      slideW: 1920, slideH: 1080, viewMode: 'fit',
+      logoUrl: '', autoTimer: null, autoMs: 10000,
+      meta: {
+        present: { term: '1st', sy: '' },
+        previous: { term: '4th', sy: '' },
+        school: 'Philippine Science High School – SOCCSKSARGEN Region Campus',
+        reportTitle: "Academic Performance of Grade 12-C Scholars: Class Adviser's Report to the Scholarship Committee"
+      }
+    };
+
+    // ---------------- Utils ----------------
+    const qs = (s, r=document) => r.querySelector(s);
+    function parseNumber(v){ if(v===undefined||v===null||v==='') return null; const n = typeof v==='number'? v: parseFloat(String(v).replace(/[\,\\s]+/g,'')); return isNaN(n)? null: n; }
+    const safe = (s) => (s==null? '': String(s));
+    const format2 = v => { const n=parseNumber(v); return n===null? '—' : n.toFixed(2); };
+    function formatName(last, first){ return \`\${String(last||'').toUpperCase()}, \${String(first||'')}\`.trim(); }
+    function gradeClass(grade){ const n = parseNumber(grade); if(n===null) return 'grade-blue'; if(n >= 3.00 && n <= 5.00) return 'grade-red'; if(n >= 2.00 && n <= 2.75) return 'grade-yellow'; return 'grade-blue'; }
+    function needsExclaim(grade){ const n=parseNumber(grade); return n!==null && n>=2.75 && n<=5.0; }
+    function incDec(prev, present){
+      const a = parseNumber(prev), b = parseNumber(present);
+      if(a===null || b===null) return {label:'—', cls:'', delta:'—', raw:0};
+      const d = a - b; // positive improves
+      const label = d>0 ? 'INC' : (d<0 ? 'DEC' : 'SAME');
+      const cls = d<0 ? 'text-red-700 font-semibold' : (d>0 ? 'text-green-700 font-semibold' : '');
+      const mag = Math.abs(d).toFixed(2);
+      return {label, cls, delta: mag, raw:d};
+    }
+    function mean(arr){ const f=arr.map(parseNumber).filter(n=>n!=null); if(!f.length) return null; return f.reduce((a,b)=>a+b,0)/f.length; }
+    function percentile(arr, p){ const f=arr.slice().sort((a,b)=>a-b); if(!f.length) return null; const i=(p/100)*(f.length-1); const lo=Math.floor(i), hi=Math.ceil(i); if(lo===hi) return f[lo]; const h=i-lo; return f[lo]*(1-h)+f[hi]*h; }
+
+    // ---------------- Excel Parsing ----------------
+    function sheetToArray(ws){ return XLSX.utils.sheet_to_json(ws, { defval: '', raw: true }); }
+    function parseStudentsSheet(ws){
+      const data = sheetToArray(ws);
+      return data.map(row => ({
+        id: safe(row.ID || row.Id || row.id).trim(),
+        lastName: safe(row['Last Name'] || row.LastName || row.lastname).trim(),
+        firstName: safe(row['First Name'] || row.FirstName || row.firstname).trim(),
+        sex: safe(row.Sex).trim() || undefined,
+        prevGwa: parseNumber(row['Previous GWA'] ?? row.prevGwa ?? row.PreviousGWA),
+        presentGwa: parseNumber(row['Present GWA'] ?? row.presentGwa ?? row.PresentGWA),
+        remarks: safe(row.Remarks).trim() || undefined,
+        performance: safe(row.Performance).trim() || undefined,
+        photoUrl: safe(row['Photo URL']).trim() || undefined,
+        grades: []
+      })).filter(s => s.id);
+    }
+    function parseGradesSheet(ws){
+      const data = sheetToArray(ws);
+      return data.map(row => ({
+        studentId: safe(row['Student ID'] || row.StudentID || row.ID || row.Id || row.id).trim(),
+        subject: safe(row.Subject || row['Subject ']).trim(),
+        grade: row.Grade
+      })).filter(g => g.studentId && g.subject);
+    }
+    function processExcelFile(file){
+      return new Promise((resolve, reject)=>{
+        const reader = new FileReader();
+        reader.onload = e => {
+          try{
+            const wb = XLSX.read(e.target.result, { type: 'binary' });
+            const studentsSheet = wb.Sheets['Students'] || wb.Sheets[wb.SheetNames[0]];
+            const gradesSheet = wb.Sheets['Grades'] || wb.Sheets[wb.SheetNames[1]];
+            const metaSheet = wb.Sheets['Meta'];
+
+            const students = studentsSheet ? parseStudentsSheet(studentsSheet) : [];
+            const grades = gradesSheet ? parseGradesSheet(gradesSheet) : [];
+            const map = new Map(students.map(s => [s.id.toLowerCase(), s]));
+            grades.forEach(g => { const s = map.get(g.studentId.toLowerCase()); if(s){ s.grades.push({ subject: g.subject, grade: g.grade }); }});
+
+            if(metaSheet){
+              const metaRows = XLSX.utils.sheet_to_json(metaSheet, { header: 1, defval: '' });
+              const lookup = Object.fromEntries(metaRows.filter(r=>r[0]).map(r=>[String(r[0]).trim().toLowerCase(), String(r[1]||'').trim()]));
+              state.meta.present.term = lookup['present term'] || state.meta.present.term;
+              state.meta.present.sy   = lookup['present sy'] || state.meta.present.sy;
+              state.meta.previous.term= lookup['previous term'] || state.meta.previous.term;
+              state.meta.previous.sy  = lookup['previous sy'] || state.meta.previous.sy;
+              state.meta.school       = lookup['school'] || state.meta.school;
+              state.meta.reportTitle  = lookup['title'] || state.meta.reportTitle;
+            }
+            resolve(students);
+          }catch(err){ reject(err); }
+        };
+        reader.onerror = () => reject(new Error('Failed to read file'));
+        reader.readAsBinaryString(file);
+      });
+    }
+
+    // ---------------- Photos & Logo ----------------
+    function blobToDataURL(blob){ return new Promise((resolve, reject)=>{ const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = () => reject(new Error('Failed to read image')); r.readAsDataURL(blob); }); }
+    async function handlePhotoFiles(fileList){
+      const files = Array.from(fileList);
+      for(const f of files){
+        if(!f.type.startsWith('image/')) continue;
+        const id = f.name.replace(/\\.[^/.]+$/, '').trim();
+        try{ const dataURL = await blobToDataURL(f); state.photoMap.set(id.toLowerCase(), dataURL); }catch(_){}
+      }
+      state.students.forEach(s => { const m = state.photoMap.get(s.id.toLowerCase()); if(m) s.photoUrl = m; });
+      render();
+    }
+    async function handleLogoFile(file){
+      if(!file || !file.type.startsWith('image/')) return;
+      state.logoUrl = await blobToDataURL(file);
+      localStorage.setItem('presenterLogo', state.logoUrl);
+      render();
+    }
+
+    // ---------------- Deck building ----------------
+    function buildDeck(){
+      state.deck = [];
+      // Cover + Summary then each student
+      state.deck.push({ type:'cover' });
+      if(state.students.length) state.deck.push({ type:'summary' });
+      state.students.forEach((_, i)=> state.deck.push({ type:'student', idx:i }));
+      state.currentIndex = 0;
+      render();
+    }
+
+    // ---------------- Rendering bits ----------------
+    function renderGradesTable(student, bigger=false){
+      return \`
+        <table class="w-full border-collapse">
+          <thead class="border-b border-[#d3c5b0] text-left">
+            <tr><th class="py-1">Subject</th><th class="py-1 text-right">Grade</th></tr>
+          </thead>
+          <tbody>
+            \${student.grades.map(g => {
+              const cls = gradeClass(g.grade);
+              const ex = needsExclaim(g.grade) ? '!' : '';
+              const disp = format2(g.grade) + ex;
+              const size = bigger? ' text-3xl font-semibold' : '';
+              return \`<tr><td class="py-1">\${g.subject}</td><td class="py-1 text-right"><span class="\${cls} px-4 py-2 rounded-md\${size}">\${disp}</span></td></tr>\`;
+            }).join('')}
+          </tbody>
+        </table>\`;
+    }
+
+    function headerHTML(){
+      const logo = state.logoUrl ? \`<img src="\${state.logoUrl}" alt="Logo" class="logo"/>\` : '';
+      return \`
+        <header class="slide-header">
+          \${logo}
+          <span>\${state.meta.school}</span>
+        </header>\`;
+    }
+
+    function footerHTML(){ return \`<footer class="slide-footer">Presented during Scholarship Performance Meeting</footer>\`; }
+
+    function buildCover(){
+      const P = state.meta.present, R = state.meta.previous;
+      return \`
+        \${headerHTML()}
+        <main class="flex-1 w-full px-10">
+          <div class="card-formal p-10 h-full flex flex-col items-center justify-center text-center">
+            <div class="ppt-title mb-3">\${state.meta.reportTitle}</div>
+            <div class="ppt-body">Present: <span class="font-semibold">\${P.term} Quarter, SY \${safe(P.sy)||'—'}</span></div>
+            <div class="ppt-body">Previous: <span class="font-semibold">\${R.term} Quarter, SY \${safe(R.sy)||'—'}</span></div>
+            <div class="ppt-caption mt-6">\${state.students.length} scholars included in this report</div>
+          </div>
+        </main>
+        \${footerHTML()}\`;
+    }
+
+    function buildSummary(){
+      const prev = state.students.map(s=>s.prevGwa).filter(v=>parseNumber(v)!=null).map(parseNumber);
+      const pres = state.students.map(s=>s.presentGwa).filter(v=>parseNumber(v)!=null).map(parseNumber);
+      const deltas = state.students.map(s=>incDec(s.prevGwa, s.presentGwa).raw).filter(v=>v!==0);
+      const avgPrev = mean(prev), avgPres = mean(pres);
+      const p25 = percentile(pres,25), p50 = percentile(pres,50), p75 = percentile(pres,75);
+      const counts = { red:0, yellow:0, blue:0 };
+      state.students.forEach(s=>{
+        const n = parseNumber(s.presentGwa);
+        if(n==null) return;
+        if(n>=3.00) counts.red++; else if(n>=2.00 && n<=2.75) counts.yellow++; else counts.blue++;
+      });
+
+      // Top improvers / decliners
+      const rank = state.students.map((s,i)=>({i, name: formatName(s.lastName,s.firstName), d: incDec(s.prevGwa, s.presentGwa).raw}));
+      const improvers = rank.filter(r=>r.d>0).sort((a,b)=>b.d-a.d).slice(0,5);
+      const decliners = rank.filter(r=>r.d<0).sort((a,b)=>a.d-b.d).slice(0,5);
+
+      return \`
+        \${headerHTML()}
+        <main class="flex-1 w-full px-10">
+          <div class="card-formal p-10">
+            <div class="ppt-body text-center font-semibold mb-6">Cohort Summary</div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div class="sub-box">
+                <div class="ppt-caption font-semibold mb-2">Averages</div>
+                <div class="ppt-body">Previous GWA: <span class="font-semibold">\${avgPrev==null?'—':avgPrev.toFixed(2)}</span></div>
+                <div class="ppt-body">Present GWA: <span class="font-semibold">\${avgPres==null?'—':avgPres.toFixed(2)}</span></div>
+                <div class="ppt-caption mt-2">Present GWA Quartiles</div>
+                <div class="ppt-body text-sm">Q1: \${p25==null?'—':p25.toFixed(2)} • Median: \${p50==null?'—':p50.toFixed(2)} • Q3: \${p75==null?'—':p75.toFixed(2)}</div>
+              </div>
+              <div class="sub-box">
+                <div class="ppt-caption font-semibold mb-2">Color Bands (Present)</div>
+                <div class="flex gap-3 items-center ppt-body">
+                  <span class="grade-blue px-3 py-1 rounded-md">Blue</span> \${counts.blue}
+                </div>
+                <div class="flex gap-3 items-center ppt-body">
+                  <span class="grade-yellow px-3 py-1 rounded-md">Yellow</span> \${counts.yellow}
+                </div>
+                <div class="flex gap-3 items-center ppt-body">
+                  <span class="grade-red px-3 py-1 rounded-md">Red</span> \${counts.red}
+                </div>
+              </div>
+              <div class="sub-box">
+                <div class="ppt-caption font-semibold mb-2">Auto-Notes</div>
+                <ul class="list-disc ml-6 text-xl">
+                  <li>\${improvers.length} showed improvement (INC)</li>
+                  <li>\${decliners.length} showed decline (DEC)</li>
+                  <li>\${state.students.length - improvers.length - decliners.length} remained the same</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
+              <div class="sub-box">
+                <div class="ppt-caption font-semibold mb-2">Top Improvers</div>
+                <ol class="list-decimal ml-6 text-xl">
+                  \${improvers.map(r=>\`<li>\${r.name} • Δ \${r.d.toFixed(2)}</li>\`).join('') || '<li>—</li>'}
+                </ol>
+              </div>
+              <div class="sub-box">
+                <div class="ppt-caption font-semibold mb-2">Top Decliners</div>
+                <ol class="list-decimal ml-6 text-xl">
+                  \${decliners.map(r=>\`<li>\${r.name} • Δ \${Math.abs(r.d).toFixed(2)}</li>\`).join('') || '<li>—</li>'}
+                </ol>
+              </div>
+            </div>
+          </div>
+        </main>
+        \${footerHTML()}\`;
+    }
+
+    function buildStudent(student){
+      const present = format2(student.presentGwa);
+      const previous = format2(student.prevGwa);
+      const cmp = incDec(student.prevGwa, student.presentGwa);
+      const P = state.meta.present, R = state.meta.previous;
+      const perfBad = student.performance && !['-','Okay','ok','OK'].includes(String(student.performance));
+      const remBad = student.remarks && !['-','Okay','ok','OK'].includes(String(student.remarks));
+      return \`
+        \${headerHTML()}
+        <main class="flex-1 w-full px-10">
+          <div class="card-formal p-10">
+            <div class="ppt-body text-center font-semibold mb-6">\${state.meta.reportTitle}</div>
+            <div class="flex items-center gap-10 mb-8">
+              \${student.photoUrl ? \`<img src="\${student.photoUrl}" class="photo-frame" alt="student photo"/>\` : \`<div class="photo-frame bg-gray-300 grid place-items-center text-gray-600">No Photo</div>\`}
+              <div>
+                <div class="ppt-title">\${formatName(student.lastName, student.firstName)}</div>
+                <div class="ppt-body mt-3 \${perfBad? 'text-red-700 font-semibold':''}">Note on Academic Performance: \${safe(student.performance) || '—'}</div>
+                <div class="ppt-body \${remBad? 'text-red-700 font-semibold':''}">Remarks: \${safe(student.remarks) || '—'}</div>
+              </div>
+            </div>
+
+            <div class="main-box">
+              <div class="grid-two">
+                <div class="sub-box">
+                  <div class="ppt-body font-semibold mb-4">Academic Snapshot</div>
+                  <div class="space-y-6">
+                    <div class="card-formal p-6">
+                      <div class="ppt-caption mb-2">Present</div>
+                      <div class="ppt-body">\${P.term} Quarter, SY \${safe(P.sy) || '—'}</div>
+                      <div class="mt-2"><span class="\${gradeClass(present)} px-5 py-2 rounded-md text-3xl font-semibold">\${present}</span></div>
+                    </div>
+                    <div class="card-formal p-6">
+                      <div class="ppt-caption mb-2">Previous</div>
+                      <div class="ppt-body">\${R.term} Quarter, SY \${safe(R.sy) || '—'}</div>
+                      <div class="mt-2"><span class="\${gradeClass(previous)} px-5 py-2 rounded-md text-3xl font-semibold">\${previous}</span></div>
+                    </div>
+                    <div class="card-formal p-6">
+                      <div class="ppt-caption mb-2">Grade Comparison (INC/DEC)</div>
+                      <div class="ppt-body"><span class="\${cmp.cls}">\${cmp.label}</span> • Δ <span class="\${cmp.cls}">\${cmp.delta}</span></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="sub-box">
+                  <div class="ppt-body font-semibold mb-3">Grades per Subject</div>
+                  \${renderGradesTable(student, true)}
+                </div>
+              </div>
+            </div>
+          </div>
+        </main>
+        \${footerHTML()}\`;
+    }
+
+    function render(){
+      const canvas = document.getElementById('slideCanvas');
+      if(!state.deck.length){
+        canvas.innerHTML = \`
+          \${headerHTML()}
+          <main class="flex-1 w-full px-10">
+            <div class="card-formal p-10 text-center">
+              <div class="ppt-title mb-2">Upload data to begin</div>
+              <div class="ppt-caption">Choose an Excel file (sheets <b>Students</b> and <b>Grades</b>). Optional <b>Meta</b> sheet for terms/SY/school/title.</div>
+            </div>
+          </main>
+          \${footerHTML()}\`;
+        qs('#counterFloating').style.display = 'none';
+        updateScale();
+        return;
+      }
+      const idx = Math.max(0, Math.min(state.currentIndex, state.deck.length-1));
+      state.currentIndex = idx;
+      const slide = state.deck[idx];
+      let html = '';
+      if(slide.type==='cover') html = buildCover();
+      else if(slide.type==='summary') html = buildSummary();
+      else if(slide.type==='student') html = buildStudent(state.students[slide.idx]);
+      canvas.innerHTML = html;
+      qs('#counterFloating').style.display = 'block';
+      qs('#counterFloating').textContent = \`\${idx+1} / \${state.deck.length}\`;
+      qs('#counter').textContent = \`\${idx+1} / \${state.deck.length}\`;
+      updateScale();
+    }
+
+    // ---------------- Scale & view ----------------
+    function setSlideSize(w, h){ state.slideW = w; state.slideH = h; document.documentElement.style.setProperty('--slide-w', String(w)); document.documentElement.style.setProperty('--slide-h', String(h)); updateScale(); }
+    function updateScale(){
+      const wrapper = document.getElementById('slideWrapper');
+      if(!wrapper) return;
+      if(state.viewMode === 'fit'){
+        const viewport = document.getElementById('viewport');
+        const availW = viewport.clientWidth; const availH = viewport.clientHeight;
+        const scale = Math.min(availW / state.slideW, availH / state.slideH);
+        wrapper.style.transform = \`scale(\${scale})\`;
+      } else {
+        wrapper.style.transform = 'scale(1)';
+      }
+    }
+    window.addEventListener('resize', updateScale);
+
+    // ---------------- Template download ----------------
+    function downloadTemplate(){
+      const wb = XLSX.utils.book_new();
+      const studentsSheet = XLSX.utils.aoa_to_sheet([
+        ['ID','Last Name','First Name','Sex','Previous GWA','Present GWA','Remarks','Performance','Photo URL'],
+        ['2025-001','Dela Cruz','Juan','M','1.75','1.50','Consistent','Okay','']
+      ]);
+      const gradesSheet = XLSX.utils.aoa_to_sheet([
+        ['Student ID','Subject','Grade'],
+        ['2025-001','English 12','1.25'],
+        ['2025-001','Mathematics 12','1.50'],
+        ['2025-001','Research','1.75'],
+        ['2025-001','PE','2.00'],
+        ['2025-001','Filipino','2.50'],
+        ['2025-001','Capstone Project','2.75']
+      ]);
+      const metaSheet = XLSX.utils.aoa_to_sheet([
+        ['School', state.meta.school],
+        ['Title', state.meta.reportTitle],
+        ['Present Term','1st'],
+        ['Present SY','2025–2026'],
+        ['Previous Term','4th'],
+        ['Previous SY','2024–2025']
+      ]);
+      XLSX.utils.book_append_sheet(wb, studentsSheet, 'Students');
+      XLSX.utils.book_append_sheet(wb, gradesSheet, 'Grades');
+      XLSX.utils.book_append_sheet(wb, metaSheet, 'Meta');
+      XLSX.writeFile(wb, 'Scholarship_Template.xlsx');
+    }
+
+    // ---------------- Search ----------------
+    function searchDeck(q){
+      q = q.trim().toLowerCase();
+      if(!q) return;
+      const start = state.currentIndex+1;
+      for(let k=0;k<state.deck.length;k++){
+        const i = (start + k) % state.deck.length;
+        const s = state.deck[i];
+        if(s.type!=='student') continue;
+        const st = state.students[s.idx];
+        const hay = \`\${st.id} \${st.lastName} \${st.firstName}\`.toLowerCase();
+        if(hay.includes(q)){ state.currentIndex = i; render(); return; }
+      }
+    }
+
+    // ---------------- Keyboard / helpers ----------------
+    function next(){ if(!state.deck.length) return; state.currentIndex = (state.currentIndex+1) % state.deck.length; render(); }
+    function prev(){ if(!state.deck.length) return; state.currentIndex = (state.currentIndex===0)? state.deck.length-1: state.currentIndex-1; render(); }
+    function toggleView(){ state.viewMode = state.viewMode==='fit' ? 'scroll' : 'fit'; qs('#toggle-view').textContent = 'View: ' + (state.viewMode==='fit' ? 'Fit' : 'Scroll'); updateScale(); }
+    function toggleAuto(){
+      if(state.autoTimer){ clearInterval(state.autoTimer); state.autoTimer=null; qs('#auto-advance').textContent='Auto: Off'; return; }
+      state.autoTimer = setInterval(next, state.autoMs);
+      qs('#auto-advance').textContent='Auto: On';
+    }
+    function exportPNG(){
+      const node = document.getElementById('slideWrapper');
+      html2canvas(node, { backgroundColor: null, scale: 2 }).then(canvas => {
+        const a = document.createElement('a');
+        a.download = \`slide-\${String(state.currentIndex+1).padStart(2,'0')}.png\`;
+        a.href = canvas.toDataURL('image/png');
+        a.click();
+      });
+    }
+    function openHelp(){
+      const root = qs('#help-modal-root');
+      root.innerHTML = \`
+      <div class="modal-overlay">
+        <div class="modal-card">
+          <div class="ppt-body font-semibold mb-2">Keyboard Shortcuts</div>
+          <ul class="list-disc ml-6 text-xl">
+            <li><b>← / →</b> Previous / Next slide</li>
+            <li><b>Home / End</b> First / Last slide</li>
+            <li><b>F</b> Fullscreen</li>
+            <li><b>V</b> Toggle Fit/Scroll view</li>
+            <li><b>A</b> Toggle Auto-advance</li>
+            <li><b>E</b> Export current slide as PNG</li>
+            <li><b>/</b> Focus Search</li>
+          </ul>
+          <div class="modal-actions mt-4">
+            <button class="px-3 py-2 border border-[#d3c5b0] rounded" id="help-close">Close</button>
+          </div>
+        </div>
+      </div>\`;
+      qs('#help-close').onclick = ()=> root.innerHTML='';
+    }
+
+    // ---------------- Meta modal ----------------
+    function openMetaModal(){
+      const M = state.meta;
+      const root = document.getElementById('meta-modal-root');
+      root.innerHTML = \`
+        <div class="modal-overlay">
+          <div class="modal-card">
+            <div class="ppt-body font-semibold mb-3">Set Report Metadata</div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div class="space-y-3">
+                <div class="ppt-caption font-semibold">Present</div>
+                <div class="field"><label>Term</label>
+                  <select id="present-term">\${['1st','2nd','3rd','4th'].map(t=>\`<option \${M.present.term===t?'selected':''}>\${t}</option>\`).join('')}</select>
+                </div>
+                <div class="field"><label>School Year</label><input id="present-sy" placeholder="e.g., 2025–2026" value="\${M.present.sy||''}"/></div>
+              </div>
+              <div class="space-y-3">
+                <div class="ppt-caption font-semibold">Previous</div>
+                <div class="field"><label>Term</label>
+                  <select id="previous-term">\${['1st','2nd','3rd','4th'].map(t=>\`<option \${M.previous.term===t?'selected':''}>\${t}</option>\`).join('')}</select>
+                </div>
+                <div class="field"><label>School Year</label><input id="previous-sy" placeholder="e.g., 2024–2025" value="\${M.previous.sy||''}"/></div>
+              </div>
+            </div>
+            <div class="field mt-4"><label>School</label><input id="school" value="\${M.school}"/></div>
+            <div class="field"><label>Report Title</label><input id="title" value="\${M.reportTitle}"/></div>
+            <div class="modal-actions">
+              <button class="px-3 py-2 border border-[#d3c5b0] rounded" id="cancel-meta">Cancel</button>
+              <button class="px-3 py-2 border border-[#d3c5b0] rounded bg-[#d9c7ad]" id="save-meta">Save</button>
+            </div>
+          </div>
+        </div>`;
+      document.getElementById('cancel-meta').onclick = ()=> root.innerHTML = '';
+      document.getElementById('save-meta').onclick = ()=>{
+        state.meta.present.term = document.getElementById('present-term').value;
+        state.meta.present.sy   = document.getElementById('present-sy').value.trim();
+        state.meta.previous.term= document.getElementById('previous-term').value;
+        state.meta.previous.sy  = document.getElementById('previous-sy').value.trim();
+        state.meta.school       = document.getElementById('school').value.trim() || state.meta.school;
+        state.meta.reportTitle  = document.getElementById('title').value.trim() || state.meta.reportTitle;
+        root.innerHTML = '';
+        render();
+      };
+    }
+
+    // ---------------- Events ----------------
+    // Persist/restore logo
+    (function(){
+      try{ const L = localStorage.getItem('presenterLogo'); if(L) state.logoUrl = L; }catch(_){}
+    })();
+
+    document.getElementById('excel-input').addEventListener('change', async (e)=>{
+      const file = e.target.files[0];
+      if(!file) return;
+      try{
+        state.students = await processExcelFile(file);
+        // map photos
+        state.students.forEach(s => { const m = state.photoMap.get(s.id.toLowerCase()); if(m) s.photoUrl = m; });
+        buildDeck();
+      }catch(err){ alert('Error processing Excel file: ' + err.message); }
+    });
+    document.getElementById('photos-input').addEventListener('change', (e)=>{ handlePhotoFiles(e.target.files); });
+    document.getElementById('logo-input').addEventListener('change', (e)=>{ const f = e.target.files[0]; handleLogoFile(f); });
+    document.getElementById('prev-btn').addEventListener('click', prev);
+    document.getElementById('next-btn').addEventListener('click', next);
+    document.getElementById('open-meta').addEventListener('click', openMetaModal);
+    document.getElementById('dl-template').addEventListener('click', downloadTemplate);
+    document.getElementById('toggle-view').addEventListener('click', toggleView);
+    document.getElementById('fs').addEventListener('click', ()=>{ const el=document.documentElement; if(!document.fullscreenElement) el.requestFullscreen().catch(()=>{}); else document.exitFullscreen().catch(()=>{}); });
+    document.getElementById('help').addEventListener('click', openHelp);
+    document.getElementById('shuffle').addEventListener('click', ()=>{ if(!state.students.length) return;
+      // Keep cover+summary, shuffle students only
+      const studs = state.students.slice();
+      for(let i=studs.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [studs[i],studs[j]]=[studs[j],studs[i]]; }
+      state.students = studs;
+      buildDeck();
+    });
+    document.getElementById('auto-advance').addEventListener('click', toggleAuto);
+    document.getElementById('export-png').addEventListener('click', exportPNG);
+    document.getElementById('search').addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ searchDeck(e.target.value); }});
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e)=>{
+      if(e.key === 'ArrowRight') next();
+      else if(e.key === 'ArrowLeft') prev();
+      else if(e.key === 'Home'){ state.currentIndex = 0; render(); }
+      else if(e.key === 'End'){ state.currentIndex = Math.max(0, state.deck.length-1); render(); }
+      else if(e.key.toLowerCase() === 'f'){ const el=document.documentElement; if(!document.fullscreenElement) el.requestFullscreen().catch(()=>{}); else document.exitFullscreen().catch(()=>{}); }
+      else if(e.key.toLowerCase() === 'v'){ toggleView(); }
+      else if(e.key.toLowerCase() === 'a'){ toggleAuto(); }
+      else if(e.key.toLowerCase() === 'e'){ exportPNG(); }
+      else if(e.key === '/'){ e.preventDefault(); const s=qs('#search'); s && s.focus(); }
+    });
+
+    // Drag & drop
+    window.addEventListener('dragover', e=>{ e.preventDefault(); });
+    window.addEventListener('drop', async e=>{
+      e.preventDefault();
+      const files = Array.from(e.dataTransfer.files);
+      const excel = files.find(f=>/\\.xlsx?$/.test(f.name));
+      const photos = files.filter(f=>f.type.startsWith('image/'));
+      if(excel){
+        try{ state.students = await processExcelFile(excel); buildDeck(); }catch(err){ alert('Error processing Excel file: ' + err.message); }
+      }
+      if(photos.length) handlePhotoFiles(photos);
+    });
+
+    // Initialize
+    setSlideSize(1920,1080);
+    render();
+  </script>
+</body>
+</html>
